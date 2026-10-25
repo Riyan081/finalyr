@@ -1,6 +1,6 @@
 import prisma from "@repo/db/client";
 import {
-  generateUploadUrl,
+  uploadBuffer,
   generateFileKey,
   validateFileUpload,
   deleteFile,
@@ -13,6 +13,7 @@ import { NotFoundError, ForbiddenError, BadRequestError } from "../utils/errors.
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
+  "image/jpg",
   "image/gif",
   "image/webp",
 ]);
@@ -49,7 +50,7 @@ export const fileUploadService = {
 
     // Validate file using storage package's validator
     try {
-      validateFileUpload(file.mimetype, file.size);
+      validateFileUpload(file.mimetype, file.size, file.originalname);
     } catch (err: any) {
       throw new BadRequestError(err.message);
     }
@@ -60,25 +61,9 @@ export const fileUploadService = {
       .replace(/\s+/g, "_")
       .substring(0, 200);
 
-    // Generate presigned upload URL and file key using storage package
-    // Note: generateUploadUrl(productId, fileName, fileType, fileSizeBytes)
-    await ensureBucketExists();
-    const { uploadUrl, fileKey } = await generateUploadUrl(
-      productId,
-      safeName,
-      file.mimetype,
-      file.size
-    );
-
-    // Upload file buffer to MinIO via presigned URL
-    await fetch(uploadUrl, {
-      method: "PUT",
-      body: new Uint8Array(file.buffer),
-      headers: {
-        "Content-Type": file.mimetype,
-        "Content-Length": String(file.size),
-      },
-    });
+    // Generate file key and upload directly to MinIO
+    const fileKey = generateFileKey(productId, safeName);
+    await uploadBuffer(fileKey, file.buffer, file.mimetype || "application/octet-stream");
 
     // Get current max sort order
     const lastFile = await prisma.productFile.findFirst({
@@ -181,27 +166,11 @@ export const fileUploadService = {
       throw new BadRequestError("Thumbnail size exceeds the 10 MB limit");
     }
 
-    // Use generateFileKey from storage package for consistency
-    const fileKey = generateFileKey(productId, `thumbnail.${file.mimetype.split("/")[1] || "png"}`);
+    const ext = file.mimetype === "image/jpeg" ? "jpg" : (file.mimetype.split("/")[1] || "png");
+    const thumbnailFileName = `thumbnail.${ext}`;
+    const fileKey = generateFileKey(productId, thumbnailFileName);
 
-    await ensureBucketExists();
-
-    // Generate presigned URL for thumbnail
-    const { uploadUrl } = await generateUploadUrl(
-      productId,
-      `thumbnail.${file.mimetype.split("/")[1] || "png"}`,
-      file.mimetype,
-      file.size
-    );
-
-    await fetch(uploadUrl, {
-      method: "PUT",
-      body: new Uint8Array(file.buffer),
-      headers: {
-        "Content-Type": file.mimetype,
-        "Content-Length": String(file.size),
-      },
-    });
+    await uploadBuffer(fileKey, file.buffer, file.mimetype);
 
     // Build the public URL for the thumbnail
     const s3Endpoint = process.env.S3_ENDPOINT || "http://localhost:9000";

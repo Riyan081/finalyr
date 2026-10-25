@@ -15,8 +15,8 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const message =
-      error.response?.data?.error ||
       error.response?.data?.message ||
+      error.response?.data?.error ||
       error.message ||
       "Something went wrong";
     return Promise.reject(new Error(message));
@@ -314,6 +314,8 @@ export interface ApiProduct {
   previewUrl?: string | null;
   status: "draft" | "published" | "archived";
   isListedOnDiscover: boolean;
+  watermarkPdf?: boolean;
+  hasLicenseKeys?: boolean;
   maxPurchaseCount?: number | null;
   callToAction: string;
   category?: string | null;
@@ -674,6 +676,8 @@ export interface CreateProductPayload {
   productType?: "digital" | "membership" | "course" | "bundle";
   recurrence?: "monthly" | "quarterly" | "yearly" | null;
   isListedOnDiscover?: boolean;
+  watermarkPdf?: boolean;
+  hasLicenseKeys?: boolean;
   maxPurchaseCount?: number | null;
   callToAction?: string;
   category?: string | null;
@@ -692,11 +696,8 @@ export interface SetupCreatorPayload {
 }
 
 /** Format priceCents to display string */
-export function formatCents(cents: number, currency = "usd"): string {
-  if (currency === "inr" || currency === "INR") {
-    return `₹${(cents / 100).toLocaleString("en-IN")}`;
-  }
-  return `$${(cents / 100).toFixed(2)}`;
+export function formatCents(cents: number, currency = "inr"): string {
+  return `₹${((cents || 0) / 100).toLocaleString("en-IN")}`;
 }
 
 // --- Checkout � Polar + Razorpay ---------------------------------------------
@@ -884,7 +885,7 @@ export interface FollowingItem {
 }
 
 export interface PayoutProviderStatus { connected: boolean; onboarded: boolean; accountId: string | null; configured: boolean; }
-export interface OrderItem { id: string; amountCents: number; currency: string; status: string; paymentProvider: string; createdAt: string; customerEmail: string; customerName?: string | null; product: { id: string; name: string; slug: string; thumbnailUrl?: string | null }; variant?: { name: string } | null; }
+export interface OrderItem { id: string; amountCents: number; currency: string; status: string; paymentProvider: string; createdAt: string; customerEmail: string; customerName?: string | null; product: { id: string; name: string; slug: string; thumbnailUrl?: string | null }; variant?: { name: string } | null; licenseKeys?: Array<{ id?: string; licenseKey: string; uses: number; maxUses: number; isDisabled: boolean }>; }
 export interface OrderDetail extends OrderItem { licenseKeys: Array<{ licenseKey: string; uses: number; maxUses: number; isDisabled: boolean }>; product: OrderItem["product"] & { files: ProductFile[]; creator?: { username?: string | null } }; }
 export interface DownloadOrderInfo { id: string; productName: string; files: ProductFile[]; licenseKeys: Array<{ licenseKey: string; uses: number; maxUses: number; isDisabled: boolean }>; }
 export interface DiscountCode { id: string; code: string; discountType: "percentage" | "fixed"; discountValue: number; maxUses?: number | null; currentUses: number; validFrom: string; validUntil?: string | null; product: { id: string; name: string }; createdAt: string; }
@@ -1011,5 +1012,89 @@ export const membershipApi = {
   checkAccess: async (productId: string) => {
     const res = await api.get(`/api/memberships/access/${productId}`);
     return unwrap<{ hasAccess: boolean; membership?: MembershipItem }>(res);
+  },
+};
+
+// ─── Artificial Intelligence & Machine Learning ───────────────────────────
+
+export interface SemanticSearchResultItem {
+  id: string;
+  name: string;
+  slug: string;
+  summary: string | null;
+  priceCents: number;
+  category: string | null;
+  thumbnailUrl: string | null;
+  creator: {
+    name: string;
+    username: string | null;
+  };
+  matchScore: number;
+  matchReason: string;
+}
+
+export interface RecommendationItem {
+  id: string;
+  name: string;
+  slug: string;
+  summary: string | null;
+  priceCents: number;
+  category: string | null;
+  thumbnailUrl: string | null;
+  ratingAvg: number;
+  creator: {
+    name: string;
+    username: string | null;
+  };
+  matchScore: number;
+  recommendationType: "semantic" | "co-purchased" | "category-top";
+  badgeText: string;
+}
+
+export interface GenerateCopyResponse {
+  name: string;
+  summary: string;
+  description: string;
+  category: string;
+  tags: string[];
+  suggestedPriceCents: number;
+  callToAction: string;
+  keyFeatures: string[];
+}
+
+export interface SemanticSearchResponse {
+  items: SemanticSearchResultItem[];
+  didYouMean?: string | null;
+}
+
+export const aiApi = {
+  /** GET /api/ai/semantic-search */
+  semanticSearch: async (q: string, limit = 12, category?: string): Promise<SemanticSearchResponse> => {
+    const res = await api.get("/api/ai/semantic-search", {
+      params: { q, limit, category },
+    });
+    return {
+      items: res.data.data ?? [],
+      didYouMean: res.data.didYouMean ?? null,
+    };
+  },
+
+  /** GET /api/ai/recommendations/:productId */
+  getRecommendations: async (productId: string, limit = 4) => {
+    const res = await api.get(`/api/ai/recommendations/${productId}`, {
+      params: { limit },
+    });
+    return unwrap<RecommendationItem[]>(res);
+  },
+
+  /** POST /api/ai/generate-copy */
+  generateCopy: async (data: {
+    concept: string;
+    category?: string;
+    tone?: "persuasive" | "technical" | "minimal" | "storytelling" | "indie";
+    targetAudience?: string;
+  }) => {
+    const res = await api.post("/api/ai/generate-copy", data);
+    return unwrap<GenerateCopyResponse>(res);
   },
 };
