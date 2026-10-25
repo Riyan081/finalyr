@@ -38,7 +38,21 @@ export default function PurchaseSuccessPage() {
     const load = async () => {
       try {
         // Try to find by session ID first, then as direct order ID
-        const found = await checkoutApi.getOrderBySession(orderId);
+        let found = await checkoutApi.getOrderBySession(orderId);
+
+        // If no order found, it might be a Polar checkout that hasn't been verified yet
+        // (webhooks don't work on localhost). Try to verify and create the order.
+        if (!found && orderId) {
+          try {
+            const verified = await checkoutApi.verifyPolar(orderId);
+            if (verified?.orderId) {
+              found = await checkoutApi.getOrderBySession(verified.orderId);
+            }
+          } catch {
+            // Not a Polar checkout or already processed — ignore
+          }
+        }
+
         setOrder(found);
 
         if (found) {

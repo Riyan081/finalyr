@@ -86,6 +86,17 @@ services:
       # ── OAuth (Google) ──
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+
+      # ── Razorpay (India / UPI Payments) ── TEST MODE
+      RAZORPAY_KEY_ID: rzp_test_TsGsbcqNwznaki
+      RAZORPAY_KEY_SECRET: nS8t0XabFESgAkR0yEy2eZhM
+
+      # ── Polar (International Card Payments) ── SANDBOX
+      POLAR_ACCESS_TOKEN: polar_oat_C4FAoIUSm1xhBoZggF3KrR294U5oAV5U2KrN34Ied6C
+      POLAR_SERVER: sandbox
+      POLAR_PRODUCT_ID: "4076df5e-b024-4072-b30b-7bdc1deb488a"  # sandbox product
+      POLAR_ORGANIZATION_ID: ""
+      POLAR_WEBHOOK_SECRET: ""
     ports:
       - "3002:3002"
     depends_on:

@@ -124,6 +124,14 @@ export const checkoutService = {
     }
     const resolved = await resolveProductAndPrice(params);
     const { product, priceCents, variantName, discountCodeId } = resolved;
+
+    // Only allow direct purchase for free products (price=0 or fully discounted)
+    if (priceCents > 0) {
+      throw new BadRequestError(
+        "Paid products require payment through a payment gateway (Polar or Razorpay). Please use the standard checkout flow."
+      );
+    }
+
     const provider = params.provider || "polar";
 
     const isRazorpay = provider === "razorpay";
@@ -206,73 +214,100 @@ export const checkoutService = {
       ? `${product.name} — ${variantName}`
       : product.name;
 
-    // If Polar API key is configured, create real Polar session
-    if (polar) {
-      try {
-        const checkout = await polar.checkouts.create({
-          products: [product.id],
-          amount: priceCents,
-          successUrl: params.successUrl,
-          customerEmail: params.userEmail,
-          metadata: {
-            productId: product.id,
-            variantId: params.variantId ?? "",
-            discountCodeId: discountCodeId ?? "",
-            userId: params.userId ?? "",
-            productName,
-          },
-        });
-
-        return {
-          checkoutId: checkout.id,
-          sessionUrl: checkout.url,
-          provider: "polar" as const,
-        };
-      } catch (err: any) {
-        console.warn("[Polar Checkout] API failed, falling back to instant order creation:", err?.message);
-      }
+    // Polar API must be configured for paid checkouts
+    if (!polar) {
+      throw new BadRequestError(
+        "Polar payments are not configured on this server. Please contact the seller or try a different payment method."
+      );
     }
 
-    // Direct / Test Mode Checkout: immediately create completed order in PostgreSQL
-    let userEmail = params.userEmail;
-    let userName = "Customer";
-    if (params.userId) {
-      const u = await prisma.user.findUnique({ where: { id: params.userId }, select: { email: true, name: true } });
-      if (u) {
-        userEmail = u.email;
-        userName = u.name;
-      }
+    // POLAR_PRODUCT_ID should be the PRICE ID from your Polar product
+    // (found in sandbox.polar.sh → Product → Pricing → copy the price ID)
+    const polarProductId = process.env.POLAR_PRODUCT_ID;
+    if (!polarProductId) {
+      throw new BadRequestError(
+        "Polar product ID is not configured. Please set POLAR_PRODUCT_ID in your environment."
+      );
     }
-    userEmail = userEmail || "customer@example.com";
 
-    const order = await orderService.createFromWebhook({
-      paymentProvider: "polar",
-      polarOrderId: `polar_ord_${Date.now()}`,
-      polarCheckoutId: `chk_${Date.now()}`,
-      productId: product.id,
-      variantId: params.variantId || undefined,
-      customerId: params.userId || undefined,
-      customerEmail: userEmail,
-      customerName: userName,
-      amountCents: priceCents,
-      currency: product.currency || "inr",
-      discountCodeId,
-      platformFeeCents,
-      creatorRevenueCents,
+    // Build clean metadata — Polar rejects empty strings, so only include non-empty values
+    const metadata: Record<string, string> = {};
+    if (product.id) metadata.productId = product.id;
+    if (params.userId) metadata.userId = params.userId;
+    if (productName) metadata.productName = productName;
+    if (params.variantId) metadata.variantId = params.variantId;
+    if (discountCodeId) metadata.discountCodeId = discountCodeId;
+
+    const checkout = await polar.checkouts.create({
+      products: [polarProductId],
+      successUrl: params.successUrl,
+      customerEmail: params.userEmail,
+      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     });
 
-    if (discountCodeId) {
+    return {
+      checkoutId: checkout.id,
+      sessionUrl: checkout.url,
+      provider: "polar" as const,
+    };
+  },
+
+  /**
+   * POST /api/checkout/verify/polar
+   * Verify a Polar checkout on customer return (no webhook needed for localhost).
+   */
+  async verifyPolarCheckout(params: {
+    checkoutId: string;
+    userId?: string;
+    userEmail?: string;
+  }) {
+    if (!polar) {
+      throw new BadRequestError("Polar not configured");
+    }
+
+    const checkout = await polar.checkouts.get({ id: params.checkoutId } as any);
+
+    if (checkout.status !== "succeeded" && checkout.status !== "confirmed") {
+      throw new BadRequestError(`Checkout not completed. Status: ${checkout.status}`);
+    }
+
+    // Check if order already exists (idempotency)
+    const existing = await prisma.order.findFirst({
+      where: { polarCheckoutId: checkout.id },
+    });
+    if (existing) {
+      return { success: true, orderId: existing.id };
+    }
+
+    const meta = (checkout.metadata ?? {}) as Record<string, string>;
+    if (!meta.productId) {
+      throw new BadRequestError("Missing product metadata in checkout");
+    }
+
+    const amountCents = checkout.totalAmount ?? checkout.amount ?? 0;
+    const platformFeeCents = Math.round(amountCents * 0.1);
+
+    const dbOrder = await orderService.createFromWebhook({
+      paymentProvider: "polar",
+      polarCheckoutId: checkout.id,
+      productId: meta.productId,
+      customerId: params.userId || meta.userId || undefined,
+      customerEmail: params.userEmail || checkout.customerEmail || "",
+      amountCents,
+      currency: checkout.currency ?? "usd",
+      discountCodeId: meta.discountCodeId || undefined,
+      platformFeeCents,
+      creatorRevenueCents: amountCents - platformFeeCents,
+    });
+
+    if (meta.discountCodeId) {
       await prisma.discountCode.update({
-        where: { id: discountCodeId },
+        where: { id: meta.discountCodeId },
         data: { currentUses: { increment: 1 } },
       });
     }
 
-    return {
-      checkoutId: order.id,
-      sessionUrl: `/purchase/${order.id}`,
-      provider: "polar" as const,
-    };
+    return { success: true, orderId: dbOrder.id };
   },
 
   /**
@@ -356,85 +391,37 @@ export const checkoutService = {
     const inrRate = product.currency.toLowerCase() === "usd" ? 85 : 1;
     const amountPaise = Math.round(priceCents * inrRate);
 
-    // If real Razorpay key is configured
-    if (razorpay && RAZORPAY_KEY_ID) {
-      try {
-        const order = await (razorpay as any).orders.create({
-          amount: amountPaise,
-          currency: "INR",
-          receipt: `receipt_${Date.now()}`,
-          notes: {
-            productId: product.id,
-            variantId: params.variantId ?? "",
-            discountCodeId: discountCodeId ?? "",
-            userId: params.userId ?? "",
-            userEmail: params.userEmail ?? "",
-            productName: variantName ? `${product.name} — ${variantName}` : product.name,
-          },
-        });
-
-        return {
-          orderId: order.id,
-          amount: order.amount,
-          currency: order.currency,
-          keyId: RAZORPAY_KEY_ID,
-          productName: variantName ? `${product.name} — ${variantName}` : product.name,
-          productDescription: product.summary ?? "",
-          thumbnailUrl: product.thumbnailUrl ?? undefined,
-          provider: "razorpay" as const,
-          testMode: false,
-        };
-      } catch (err: any) {
-        console.warn("[Razorpay Checkout] API failed, falling back to instant order creation:", err?.message);
-      }
+    // Razorpay must be configured for paid checkouts
+    if (!razorpay || !RAZORPAY_KEY_ID) {
+      throw new BadRequestError(
+        "Razorpay payments are not configured on this server. Please contact the seller or try a different payment method."
+      );
     }
 
-    // Direct / Test Mode Razorpay: create real completed order in PostgreSQL
-    let userEmail = params.userEmail;
-    let userName = "Customer";
-    if (params.userId) {
-      const u = await prisma.user.findUnique({ where: { id: params.userId }, select: { email: true, name: true } });
-      if (u) {
-        userEmail = u.email;
-        userName = u.name;
-      }
-    }
-    userEmail = userEmail || "customer@example.com";
-
-    const dbOrder = await orderService.createFromWebhook({
-      paymentProvider: "razorpay",
-      razorpayOrderId: `rzp_order_test_${Date.now()}`,
-      razorpayPaymentId: `rzp_pay_test_${Date.now()}`,
-      razorpaySignature: `test_sig_${Date.now()}`,
-      productId: product.id,
-      variantId: params.variantId || undefined,
-      customerId: params.userId || undefined,
-      customerEmail: userEmail,
-      customerName: userName,
-      amountCents: amountPaise,
-      currency: "inr",
-      discountCodeId,
-      platformFeeCents,
-      creatorRevenueCents,
-    });
-
-    if (discountCodeId) {
-      await prisma.discountCode.update({
-        where: { id: discountCodeId },
-        data: { currentUses: { increment: 1 } },
-      });
-    }
-
-    return {
-      orderId: dbOrder.id,
+    const order = await (razorpay as any).orders.create({
       amount: amountPaise,
       currency: "INR",
-      keyId: "rzp_test_mock",
+      receipt: `receipt_${Date.now()}`,
+      notes: {
+        productId: product.id,
+        variantId: params.variantId ?? "",
+        discountCodeId: discountCodeId ?? "",
+        userId: params.userId ?? "",
+        userEmail: params.userEmail ?? "",
+        productName: variantName ? `${product.name} — ${variantName}` : product.name,
+      },
+    });
+
+    return {
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: RAZORPAY_KEY_ID,
       productName: variantName ? `${product.name} — ${variantName}` : product.name,
       productDescription: product.summary ?? "",
       thumbnailUrl: product.thumbnailUrl ?? undefined,
       provider: "razorpay" as const,
-      testMode: true,
+      testMode: false,
     };
   },
 

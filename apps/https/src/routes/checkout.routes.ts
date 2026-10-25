@@ -60,6 +60,20 @@ router.post(
   }
 );
 
+// POST /api/checkout/verify/polar — verify Polar checkout on return (no webhook needed)
+router.post("/verify/polar", requireAuth, async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const { checkoutId } = req.body;
+
+  const result = await checkoutService.verifyPolarCheckout({
+    checkoutId,
+    userId: user.id,
+    userEmail: user.email,
+  });
+
+  sendSuccess(res, "Polar payment verified", result);
+});
+
 // ─── Razorpay Checkout ────────────────────────────────────────────────────────
 
 // POST /api/checkout/session/razorpay — create Razorpay order

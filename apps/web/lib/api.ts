@@ -787,6 +787,10 @@ export const checkoutApi = {
     const res = await api.get(`/api/checkout/order-by-session/${sessionId}`);
     return unwrap<OrderDetail | null>(res);
   },
+  verifyPolar: async (checkoutId: string) => {
+    const res = await api.post("/api/checkout/verify/polar", { checkoutId });
+    return unwrap<{ success: boolean; orderId: string }>(res);
+  },
   getDownloadToken: async (orderId: string) => {
     const res = await api.get(`/api/checkout/download/${orderId}`);
     return unwrap<{ token: string; expiresAt: string; order: DownloadOrderInfo }>(res);

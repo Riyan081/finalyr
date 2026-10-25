@@ -92,6 +92,23 @@ function PaymentProviderPicker({
   );
 }
 
+// ─── Razorpay Script Loader ──────────────────────────────────────────────────
+
+function loadRazorpayScript(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (typeof window !== "undefined" && (window as any).Razorpay) {
+      resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Failed to load Razorpay SDK. Please check your internet connection."));
+    document.head.appendChild(script);
+  });
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function ProductDetailPage() {
@@ -191,16 +208,122 @@ export default function ProductDetailPage() {
         }
       }
 
-      const result = await checkoutApi.directPurchase({
-        productId: product.id,
-        variantId,
-        discountCode: discountCode || undefined,
-        customAmountCents,
-        provider,
-      });
+      // Determine effective price (including any applied discount)
+      const effectivePrice = discountInfo
+        ? discountInfo.discountedPriceCents
+        : (customAmountCents ?? (selectedVariant?.priceCents ?? product.priceCents));
 
-      toast.success("Purchase successful!");
-      router.push(result.redirectUrl || `/purchase/${result.orderId}`);
+      // ── Free products → direct purchase (no gateway needed) ─────────────
+      if (effectivePrice === 0) {
+        const result = await checkoutApi.directPurchase({
+          productId: product.id,
+          variantId,
+          discountCode: discountCode || undefined,
+          customAmountCents,
+          provider,
+        });
+        toast.success("Purchase successful!");
+        router.push(result.redirectUrl || `/purchase/${result.orderId}`);
+        return;
+      }
+
+      // ── Polar checkout (international cards) ────────────────────────────
+      if (provider === "polar") {
+        const polarCheckout = await checkoutApi.createPolarSession({
+          productId: product.id,
+          variantId,
+          discountCode: discountCode || undefined,
+          customAmountCents,
+        });
+
+        // Redirect to Polar hosted checkout page
+        if (polarCheckout.sessionUrl.startsWith("http")) {
+          window.location.href = polarCheckout.sessionUrl;
+        } else {
+          router.push(polarCheckout.sessionUrl);
+        }
+        return;
+      }
+
+      // ── Razorpay checkout (India / UPI) ─────────────────────────────────
+      if (provider === "razorpay") {
+        const rzpOrder = await checkoutApi.createRazorpayOrder({
+          productId: product.id,
+          variantId,
+          discountCode: discountCode || undefined,
+          customAmountCents,
+        });
+
+        // Load Razorpay checkout.js SDK
+        await loadRazorpayScript();
+
+        // Open the Razorpay payment modal
+        const rzpOptions: Record<string, unknown> = {
+          key: rzpOrder.keyId,
+          amount: rzpOrder.amount,
+          currency: rzpOrder.currency,
+          name: "DigiStore",
+          description: rzpOrder.productDescription || rzpOrder.productName,
+          image: rzpOrder.thumbnailUrl || undefined,
+          order_id: rzpOrder.orderId,
+          handler: async (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            try {
+              const verified = await checkoutApi.verifyRazorpay({
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              });
+              toast.success("Payment successful!");
+              router.push(`/purchase/${verified.orderId}`);
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : "Payment verification failed";
+              toast.error("Payment verification failed", { description: msg });
+            } finally {
+              setCheckingOut(false);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setCheckingOut(false);
+            },
+          },
+          prefill: {
+            email: session?.user?.email || "",
+            name: session?.user?.name || "",
+            contact: "",
+            method: "upi",
+            "vpa": "",
+          },
+          config: {
+            display: {
+              blocks: {
+                banks: { name: "Pay via UPI ID", instruments: [{ method: "upi", flows: ["vpa"] }] },
+                card: { name: "Pay via Card", instruments: [{ method: "card" }] },
+                nb: { name: "Pay via Netbanking", instruments: [{ method: "netbanking" }] },
+              },
+              sequence: ["block.banks", "block.card", "block.nb"],
+              preferences: { show_default_blocks: false },
+            },
+          },
+          theme: {
+            color: "#000000",
+          },
+        };
+
+        const rzp = new (window as any).Razorpay(rzpOptions);
+        rzp.on("payment.failed", (response: any) => {
+          toast.error("Payment failed", {
+            description: response.error?.description || "Please try again",
+          });
+          setCheckingOut(false);
+        });
+        rzp.open();
+        return; // checkingOut state is managed by Razorpay callbacks
+      }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Checkout failed";
       toast.error("Checkout failed", { description: msg });
