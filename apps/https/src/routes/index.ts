@@ -19,6 +19,7 @@ import membershipRoutes from "./membership.routes.js";
 import drmRoutes from "./drm.routes.js";
 import aiRoutes from "./ai.routes.js";
 import payoutRoutes from "./payout.routes.js";
+import dmcaReportRoutes from "./dmca-report.routes.js";
 
 const router: ExpressRouter = Router();
 
@@ -64,5 +65,8 @@ router.use("/api/checkout", checkoutRoutes);
 
 // ─── Creator Payouts & Escrow ────────────────────────────────────
 router.use("/api/payouts", payoutRoutes);
+
+// ─── DMCA / Copyright Reports ────────────────────────────────────
+router.use("/api/dmca", dmcaReportRoutes);
 
 export default router;

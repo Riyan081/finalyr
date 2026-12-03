@@ -18,7 +18,7 @@ const FAQS = [
   },
   {
     q: "What are the fees?",
-    a: "10% flat fee + ₹50 per transaction. No monthly fees, no setup costs. You only pay when you earn.",
+    a: "6% flat fee per transaction. No monthly fees, no setup costs. You only pay when you earn.",
   },
   {
     q: "Can I sell from India?",
@@ -85,9 +85,9 @@ export default function PricingPage() {
         <div className="max-w-lg mx-auto">
           <div className="brutal-card brutal-shadow-lg p-8 md:p-10 bg-card">
             <div className="text-center mb-8">
-              <p className="font-heading font-black text-6xl mb-2">10%</p>
+              <p className="font-heading font-black text-6xl mb-2">6%</p>
               <p className="text-xl text-muted-foreground">
-                + ₹50 per transaction
+                per transaction
               </p>
             </div>
 
@@ -124,7 +124,7 @@ export default function PricingPage() {
           <p className="text-muted-foreground text-lg mb-6">
             Products featured on our Discover marketplace have a 30% fee on
             sales that come through DigiStore&rsquo;s own traffic. Direct sales
-            from your links remain at 10%.
+            from your links remain at 6%.
           </p>
           <div className="inline-block bg-digi-yellow/20 brutal-border px-6 py-3">
             <span className="font-heading font-bold text-xl text-digi-yellow">

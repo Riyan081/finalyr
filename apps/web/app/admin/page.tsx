@@ -21,6 +21,11 @@ import {
   Sliders,
   ArrowUpRight,
   Layers,
+  Shield,
+  FileWarning,
+  CheckCircle2,
+  XCircle,
+  Clock,
 } from "lucide-react";
 import {
   useAdminStats,
@@ -29,6 +34,7 @@ import {
   useAdminOrders,
   useAdminPayouts,
   useAdminSystemHealth,
+  useAdminDmcaReports,
 } from "@/hooks/api-hooks";
 import {
   adminApi,
@@ -36,10 +42,11 @@ import {
   type AdminUser,
   type AdminOrder,
   type AdminPayout,
+  type DmcaReport,
 } from "@/lib/api";
 import { toast } from "sonner";
 
-type TabKey = "overview" | "users" | "products" | "orders" | "payouts" | "system";
+type TabKey = "overview" | "users" | "products" | "orders" | "payouts" | "reports" | "system";
 
 export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
@@ -52,6 +59,7 @@ export default function AdminDashboardPage() {
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("all");
   const [payoutStatusFilter, setPayoutStatusFilter] = useState("all");
+  const [dmcaStatusFilter, setDmcaStatusFilter] = useState("all");
 
   // Modal / Action states
   const [banModalUser, setBanModalUser] = useState<AdminUser | null>(null);
@@ -84,6 +92,11 @@ export default function AdminDashboardPage() {
     data: system,
     refetch: refetchSystem,
   } = useAdminSystemHealth();
+  const {
+    data: dmcaReports,
+    loading: dmcaLoading,
+    refetch: refetchDmca,
+  } = useAdminDmcaReports({ status: dmcaStatusFilter });
 
   const handleRefreshAll = () => {
     refetchStats();
@@ -92,6 +105,7 @@ export default function AdminDashboardPage() {
     refetchOrders();
     refetchPayouts();
     refetchSystem();
+    refetchDmca();
     toast.success("Platform data refreshed");
   };
 
@@ -218,6 +232,7 @@ export default function AdminDashboardPage() {
     { key: "products", label: "Catalog & Moderation", icon: Package, count: products?.length },
     { key: "orders", label: "Orders & Refunds", icon: ShoppingCart, count: orders?.length },
     { key: "payouts", label: "Creator Payouts", icon: IndianRupee, count: payouts?.length },
+    { key: "reports", label: "DMCA Reports", icon: Shield, count: dmcaReports?.filter(r => r.status === "pending").length },
     { key: "system", label: "System Health", icon: Server },
   ];
 
@@ -1357,6 +1372,186 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/* DMCA REPORTS TAB */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {activeTab === "reports" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-heading font-black text-xl flex items-center gap-2">
+              <Shield size={20} className="text-destructive" />
+              DMCA & Copyright Reports
+            </h2>
+            <div className="flex items-center gap-2">
+              <select
+                value={dmcaStatusFilter}
+                onChange={(e) => setDmcaStatusFilter(e.target.value)}
+                className="brutal-border bg-background px-3 py-1.5 text-xs font-bold"
+              >
+                <option value="all">All Reports</option>
+                <option value="pending">Pending</option>
+                <option value="reviewing">Reviewing</option>
+                <option value="upheld">Upheld</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <button
+                onClick={() => refetchDmca()}
+                className="brutal-btn bg-card text-xs font-bold py-1.5 px-3"
+              >
+                <RefreshCw size={12} className={dmcaLoading ? "animate-spin" : ""} />
+              </button>
+            </div>
+          </div>
+
+          {dmcaLoading && <p className="text-sm text-muted-foreground">Loading reports...</p>}
+
+          {!dmcaLoading && (!dmcaReports || dmcaReports.length === 0) && (
+            <div className="brutal-card p-8 text-center bg-card">
+              <Shield size={40} className="mx-auto text-muted-foreground mb-3" />
+              <p className="font-bold">No reports found</p>
+              <p className="text-xs text-muted-foreground">No DMCA takedown requests have been submitted yet.</p>
+            </div>
+          )}
+
+          {dmcaReports && dmcaReports.length > 0 && (
+            <div className="space-y-3">
+              {dmcaReports.map((report: DmcaReport) => (
+                <div key={report.id} className="brutal-card p-4 bg-card space-y-3">
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-2">
+                      {report.status === "pending" && <Clock size={16} className="text-yellow-500" />}
+                      {report.status === "reviewing" && <Eye size={16} className="text-blue-500" />}
+                      {report.status === "upheld" && <CheckCircle2 size={16} className="text-emerald-500" />}
+                      {report.status === "rejected" && <XCircle size={16} className="text-destructive" />}
+                      <span className={`text-[10px] font-black px-2 py-0.5 brutal-border uppercase ${
+                        report.status === "pending" ? "bg-yellow-500/20 text-yellow-600" :
+                        report.status === "reviewing" ? "bg-blue-500/20 text-blue-600" :
+                        report.status === "upheld" ? "bg-emerald-500/20 text-emerald-600" :
+                        "bg-destructive/20 text-destructive"
+                      }`}>
+                        {report.status}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase text-muted-foreground">
+                        {report.reportType}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-muted-foreground font-mono">
+                      {report.id.slice(0, 10)}... · {new Date(report.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <p className="text-muted-foreground mb-0.5">Reporter</p>
+                      <p className="font-bold">{report.reporterName}</p>
+                      <p className="text-muted-foreground">{report.reporterEmail}</p>
+                      <p className="text-muted-foreground capitalize">{report.reporterRelation.replace("_", " ")}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground mb-0.5">Infringing Product</p>
+                      <a href={report.productUrl} target="_blank" rel="noreferrer"
+                        className="font-bold text-primary hover:underline flex items-center gap-1">
+                        {report.productUrl.length > 50 ? report.productUrl.slice(0, 50) + "..." : report.productUrl}
+                        <ExternalLink size={10} />
+                      </a>
+                      {report.originalWorkUrl && (
+                        <a href={report.originalWorkUrl} target="_blank" rel="noreferrer"
+                          className="text-muted-foreground hover:underline flex items-center gap-1 mt-1">
+                          Original work <ExternalLink size={10} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-xs">
+                    <p className="text-muted-foreground mb-0.5">Description</p>
+                    <p className="leading-relaxed bg-muted/30 p-2 brutal-border text-[11px]">
+                      {report.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 border-t border-border">
+                    {report.status === "pending" && (
+                      <>
+                        <button
+                          onClick={async () => {
+                            setActionLoadingId(`dmca-review-${report.id}`);
+                            try {
+                              await adminApi.updateDmcaReport(report.id, { status: "reviewing" });
+                              toast.success("Report marked as reviewing");
+                              refetchDmca();
+                            } catch (e: any) { toast.error(e.message); }
+                            finally { setActionLoadingId(null); }
+                          }}
+                          disabled={actionLoadingId === `dmca-review-${report.id}`}
+                          className="brutal-btn bg-blue-500/20 text-blue-600 text-[10px] font-bold py-1 px-3"
+                        >
+                          Start Review
+                        </button>
+                        <button
+                          onClick={async () => {
+                            if (!confirm("Reject this DMCA report?")) return;
+                            setActionLoadingId(`dmca-reject-${report.id}`);
+                            try {
+                              await adminApi.updateDmcaReport(report.id, { status: "rejected", adminNotes: "Report rejected by admin" });
+                              toast.success("Report rejected");
+                              refetchDmca();
+                            } catch (e: any) { toast.error(e.message); }
+                            finally { setActionLoadingId(null); }
+                          }}
+                          disabled={actionLoadingId === `dmca-reject-${report.id}`}
+                          className="brutal-btn bg-muted text-[10px] font-bold py-1 px-3"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                    {report.status === "reviewing" && (
+                      <>
+                        <button
+                          onClick={async () => {
+                            if (!confirm("Uphold this report? The product should be taken down.")) return;
+                            setActionLoadingId(`dmca-uphold-${report.id}`);
+                            try {
+                              await adminApi.updateDmcaReport(report.id, { status: "upheld", adminNotes: "Content removed — DMCA upheld" });
+                              toast.success("Report upheld — take down the product");
+                              refetchDmca();
+                            } catch (e: any) { toast.error(e.message); }
+                            finally { setActionLoadingId(null); }
+                          }}
+                          disabled={actionLoadingId === `dmca-uphold-${report.id}`}
+                          className="brutal-btn bg-destructive text-white text-[10px] font-bold py-1 px-3"
+                        >
+                          Uphold & Take Down
+                        </button>
+                        <button
+                          onClick={async () => {
+                            setActionLoadingId(`dmca-reject-${report.id}`);
+                            try {
+                              await adminApi.updateDmcaReport(report.id, { status: "rejected", adminNotes: "Report rejected after review" });
+                              toast.success("Report rejected");
+                              refetchDmca();
+                            } catch (e: any) { toast.error(e.message); }
+                            finally { setActionLoadingId(null); }
+                          }}
+                          disabled={actionLoadingId === `dmca-reject-${report.id}`}
+                          className="brutal-btn bg-muted text-[10px] font-bold py-1 px-3"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                    {(report.status === "upheld" || report.status === "rejected") && report.adminNotes && (
+                      <p className="text-[10px] text-muted-foreground italic">Admin note: {report.adminNotes}</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

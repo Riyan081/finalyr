@@ -247,6 +247,40 @@ export const adminApi = {
     const res = await api.get("/api/admin/system");
     return unwrap<AdminSystemHealth>(res);
   },
+  /** GET /api/dmca — admin only */
+  getDmcaReports: async (params?: { status?: string }) => {
+    const res = await api.get("/api/dmca", { params });
+    return unwrap<DmcaReport[]>(res);
+  },
+  /** PATCH /api/dmca/:id — admin only */
+  updateDmcaReport: async (id: string, data: { status: string; adminNotes?: string }) => {
+    const res = await api.patch(`/api/dmca/${id}`, data);
+    return unwrap<DmcaReport>(res);
+  },
+  /** GET /api/dmca/counts — admin only */
+  getDmcaReportCounts: async () => {
+    const res = await api.get("/api/dmca/counts");
+    return unwrap<{ total: number; pending: number; reviewing: number; upheld: number; rejected: number }>(res);
+  },
+};
+
+export const dmcaApi = {
+  /** POST /api/dmca/report — public, no auth */
+  submitReport: async (data: {
+    reportType: string;
+    reporterName: string;
+    reporterEmail: string;
+    reporterRelation: string;
+    productUrl: string;
+    originalWorkUrl?: string;
+    description: string;
+    swornStatement: boolean;
+    goodFaithStatement: boolean;
+    signature: string;
+  }) => {
+    const res = await api.post("/api/dmca/report", data);
+    return unwrap<{ id: string; status: string; createdAt: string }>(res);
+  },
 };
 
 export const premiumApi = {
@@ -644,6 +678,25 @@ export interface AdminSystemHealth {
   environment: string;
   uptimeSeconds: number;
   nodeVersion: string;
+}
+
+export interface DmcaReport {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  reporterName: string;
+  reporterEmail: string;
+  reporterRelation: string;
+  reportType: string;
+  productUrl: string;
+  originalWorkUrl?: string | null;
+  description: string;
+  swornStatement: boolean;
+  goodFaithStatement: boolean;
+  signature: string;
+  status: string;
+  adminNotes?: string | null;
+  resolvedAt?: string | null;
 }
 
 export interface AnalyticsOverview {

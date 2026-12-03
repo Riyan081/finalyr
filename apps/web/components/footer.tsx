@@ -18,6 +18,7 @@ const footerLinks = {
     { label: "Help Center", href: "#" },
     { label: "Terms of Service", href: "#" },
     { label: "Privacy Policy", href: "#" },
+    { label: "DMCA Policy", href: "/dmca" },
     { label: "Contact Us", href: "#" },
   ],
 };

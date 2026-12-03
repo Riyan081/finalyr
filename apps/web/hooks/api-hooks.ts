@@ -35,6 +35,7 @@ import {
   payoutsApi,
   type PayoutStatusResponse,
   type PayoutRecord,
+  type DmcaReport,
 } from "@/lib/api";
 
 // ─── Generic async state ─────────────────────────────────────────────────────
@@ -252,6 +253,10 @@ export function useAdminPayouts(params?: { status?: string }) {
 
 export function useAdminSystemHealth() {
   return useAsync<AdminSystemHealth>(() => adminApi.getSystemHealth(), []);
+}
+
+export function useAdminDmcaReports(params?: { status?: string }) {
+  return useAsync<DmcaReport[]>(() => adminApi.getDmcaReports(params), [params?.status]);
 }
 
 export function usePremiumFeatures() {

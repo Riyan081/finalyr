@@ -535,3 +535,36 @@ model WorkflowStep {
   @@index([workflowId])
   @@map("workflow_step")
 }
+
+// ─── DMCA / Copyright Reports ──────────────────────────────────────
+
+model DmcaReport {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // ─ Reporter
+  reporterName     String
+  reporterEmail    String
+  reporterRelation String   // "owner" | "authorized_agent" | "publisher" | "legal_rep"
+
+  // ─ Report Details
+  reportType    String   // "dmca" | "copyright" | "trademark" | "other"
+  productUrl    String
+  originalWorkUrl String?
+  description   String   @db.Text
+
+  // ─ Legal
+  swornStatement    Boolean @default(false)
+  goodFaithStatement Boolean @default(false)
+  signature         String
+
+  // ─ Status
+  status       String   @default("pending") // "pending" | "reviewing" | "upheld" | "rejected"
+  adminNotes   String?  @db.Text
+  resolvedAt   DateTime?
+
+  @@index([status])
+  @@index([reporterEmail])
+  @@map("dmca_report")
+}
